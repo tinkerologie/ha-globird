@@ -533,6 +533,24 @@ def test_latest_data_status_ready_for_gas_reads_without_recent_cost() -> None:
     assert status_with_newer_cost["status"] == "ready"
     assert status_with_newer_cost["latest_ready_day"] == "2026/12/01"
 
+    waiting_usage = build_latest_data_status(
+        {"latest_day": "2026-06-01"},
+        {"latest_day": "2026/06/02", "latest_available_day": "2026/06/02"},
+    )
+    assert waiting_usage["status"] == "waiting_for_usage"
+    assert waiting_usage["latest_ready_day"] is None
+
+    incomplete_newer_cost = build_latest_data_status(
+        {"latest_day": "2026-06-01"},
+        {
+            "latest_day": "2026/06/01",
+            "latest_available_day": "2026/06/02",
+            "latest_available_day_complete": False,
+        },
+    )
+    assert incomplete_newer_cost["status"] == "waiting_for_cost"
+    assert incomplete_newer_cost["latest_ready_day"] == "2026/06/01"
+
 
 def test_client_query_encoding_and_payload_validation() -> None:
     """Client encodes query parameters and rejects non-object JSON or bad JWK."""
@@ -541,6 +559,7 @@ def test_client_query_encoding_and_payload_validation() -> None:
             (200, {"data": {}, "success": True}),
             (200, ["unexpected", "list"]),
             (200, {"n": 123, "e": None}),
+            (200, {"n": "AA", "e": "AA"}),
         ]
     )
     client = GloBirdClient(session=session, base_url="https://example.test")
@@ -566,6 +585,13 @@ def test_client_query_encoding_and_payload_validation() -> None:
         assert "JWK" in str(err)
     else:
         raise AssertionError("Expected malformed JWK rejection")
+
+    try:
+        asyncio.run(client._encrypt_password("secret"))
+    except api.GloBirdApiError as err:
+        assert "JWK" in str(err)
+    else:
+        raise AssertionError("Expected invalid RSA JWK numbers rejection")
 
 
 def test_all_services_ready_for_day_requires_every_service_ready() -> None:

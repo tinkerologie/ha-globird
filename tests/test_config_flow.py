@@ -259,6 +259,20 @@ def test_config_flow_creates_managed_ha_websession(monkeypatch: Any) -> None:
 
     asyncio.run(_run_session_check())
 
+    def failing_create_clientsession(_hass: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("no managed session")
+
+    aiohttp_client_mod.async_create_clientsession = failing_create_clientsession
+
+    async def _run_fallback_check() -> None:
+        flow = config_flow.GloBirdConfigFlow()
+        flow.hass = types.SimpleNamespace(data={}, bus=object())
+        fallback_client = flow._create_client()
+        assert isinstance(fallback_client, config_flow.GloBirdClient)
+        await fallback_client.close()
+
+    asyncio.run(_run_fallback_check())
+
 
 def test_user_step_maps_captcha_error(monkeypatch: Any) -> None:
     """Captcha-required auth failures should map to the expected flow error."""

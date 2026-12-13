@@ -721,6 +721,19 @@ def test_primary_service_reuses_read_meters_and_managed_session(
 
     asyncio.run(_run_session_check())
 
+    def failing_create_clientsession(_hass: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("no managed session")
+
+    aiohttp_client_mod.async_create_clientsession = failing_create_clientsession
+
+    async def _run_fallback_check() -> None:
+        fake_hass = types.SimpleNamespace(data={}, bus=object())
+        fallback_client = coordinator._create_managed_client(fake_hass)
+        assert isinstance(fallback_client, coordinator.GloBirdClient)
+        await fallback_client.close()
+
+    asyncio.run(_run_fallback_check())
+
     # Deduplication check: primary service should not re-call get_read_meters.
     class SpyClient:
         def __init__(self) -> None:
