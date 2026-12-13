@@ -1470,6 +1470,15 @@ def test_latest_data_status_fallback_and_billing_start_invalid() -> None:
     """Fallback status and invalid billing date should be handled gracefully."""
     status = sensor._latest_data_status({"usage_summary": {}, "cost_summary": {}})
     assert status["status"] == "no_data"
+    gas_status = sensor._latest_data_status(
+        {
+            "usage_summary": {},
+            "cost_summary": {},
+            "gas_reading_summary": {"latest_reading_date": "2026-11-24"},
+        }
+    )
+    assert gas_status["status"] == "ready"
+    assert gas_status["latest_ready_day"] == "2026-11-24"
     assert (
         sensor._billing_period_start(
             {"dashboard": {"data": {"lastestInvoice": {"issuedDate": "bad"}}}}

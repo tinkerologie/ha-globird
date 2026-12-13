@@ -60,6 +60,10 @@ class UpdateFailed(Exception):
     """Minimal stand-in for Home Assistant's update failure."""
 
 
+class UpdateFailedUnreachable(UpdateFailed):
+    """Minimal stand-in for Home Assistant 2026.12 unreachable failure."""
+
+
 exceptions = types.ModuleType("homeassistant.exceptions")
 
 
@@ -77,6 +81,7 @@ core.HomeAssistant = object
 storage.Store = Store
 update_coordinator.DataUpdateCoordinator = DataUpdateCoordinator
 update_coordinator.UpdateFailed = UpdateFailed
+update_coordinator.UpdateFailedUnreachable = UpdateFailedUnreachable
 dt.now = lambda: datetime.now(UTC)
 util.dt = dt
 util_logging.log_exception = lambda *_args, **_kwargs: None
@@ -226,6 +231,7 @@ def test_gas_service_fetches_its_own_meter_and_forces_basic_endpoint() -> None:
         def __init__(self) -> None:
             self.read_meter_ids: list[int] = []
             self.usage_calls: list[dict[str, Any]] = []
+            self.cost_calls: list[dict[str, Any]] = []
 
         async def get_read_meters(self, *, account_service_id: int) -> dict[str, Any]:
             self.read_meter_ids.append(account_service_id)
@@ -242,9 +248,22 @@ def test_gas_service_fetches_its_own_meter_and_forces_basic_endpoint() -> None:
 
         async def get_usage(self, **kwargs: Any) -> dict[str, Any]:
             self.usage_calls.append(kwargs)
-            return {"data": {}, "success": True}
+            return {
+                "data": {
+                    "Invoice Read Data": [
+                        {
+                            "readIndex": 783.0,
+                            "readDate": "2026/11/24",
+                            "serial": "gas-meter",
+                            "minQualityMethod": "G",
+                        }
+                    ]
+                },
+                "success": True,
+            }
 
-        async def get_cost_detail(self, **_kwargs: Any) -> dict[str, Any]:
+        async def get_cost_detail(self, **kwargs: Any) -> dict[str, Any]:
+            self.cost_calls.append(kwargs)
             return {"data": [], "success": True}
 
     instance = object.__new__(coordinator.GloBirdCoordinator)
@@ -274,7 +293,14 @@ def test_gas_service_fetches_its_own_meter_and_forces_basic_endpoint() -> None:
     assert instance.client.read_meter_ids == [11]
     assert instance.client.usage_calls[0]["serial_number"] == "gas-meter"
     assert instance.client.usage_calls[0]["is_smart"] is False
+    assert (
+        instance.client.usage_calls[0]["days"] == coordinator.DEFAULT_GAS_READING_DAYS
+    )
+    assert instance.client.cost_calls[0]["is_smart"] is False
+    assert instance.client.cost_calls[0]["days"] == coordinator.DEFAULT_GAS_READING_DAYS
     assert result["meter"]["serialNumber"] == "gas-meter"
+    assert result["latest_data_status"]["status"] == "ready"
+    assert result["latest_data_status"]["latest_ready_day"] == "2026-11-24"
 
 
 def test_expected_optional_fetch_failure_classification() -> None:
@@ -634,3 +660,118 @@ def test_parse_daily_poll_start_time_and_weather_fetch() -> None:
         )
     )
     assert detail["weather_summary"]["latest_max_temp"] == 20
+
+
+def test_async_update_data_raises_unreachable_on_transport_error() -> None:
+    """Network/transport failures without cache should raise UpdateFailedUnreachable."""
+
+    class FakeClient:
+        is_authenticated = False
+
+        async def authenticate(self, _email: str, _password: str) -> dict[str, Any]:
+            raise TimeoutError("portal timed out")
+
+    instance = object.__new__(coordinator.GloBirdCoordinator)
+    instance.email = "u"
+    instance.password = "p"
+    instance.client = FakeClient()
+    instance._initialized = True
+    instance._cache = None
+    instance.update_interval = coordinator.ACCOUNT_UPDATE_INTERVAL
+
+    try:
+        asyncio.run(instance._async_update_data())
+    except coordinator.UpdateFailedUnreachable:
+        pass
+    else:
+        raise AssertionError("Expected UpdateFailedUnreachable")
+
+
+def test_primary_service_reuses_read_meters_and_managed_session(
+    monkeypatch: Any,
+) -> None:
+    """Primary service reuses fetched read_meters and HA websession is injected."""
+    created_sessions: list[Any] = []
+
+    class FakeSession:
+        closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    aiohttp_client_mod = types.ModuleType("homeassistant.helpers.aiohttp_client")
+
+    def fake_create_clientsession(_hass: Any, **kwargs: Any) -> FakeSession:
+        session = FakeSession()
+        created_sessions.append((session, kwargs))
+        return session
+
+    aiohttp_client_mod.async_create_clientsession = fake_create_clientsession
+    monkeypatch.setitem(
+        sys.modules, "homeassistant.helpers.aiohttp_client", aiohttp_client_mod
+    )
+
+    async def _run_session_check() -> None:
+        fake_hass = types.SimpleNamespace(data={}, bus=object())
+        client = coordinator._create_managed_client(fake_hass)
+        assert len(created_sessions) == 1
+        assert "cookie_jar" in created_sessions[0][1]
+        await client.close()
+        assert created_sessions[0][0].closed is True
+
+    asyncio.run(_run_session_check())
+
+    def failing_create_clientsession(_hass: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("no managed session")
+
+    aiohttp_client_mod.async_create_clientsession = failing_create_clientsession
+
+    async def _run_fallback_check() -> None:
+        fake_hass = types.SimpleNamespace(data={}, bus=object())
+        fallback_client = coordinator._create_managed_client(fake_hass)
+        assert isinstance(fallback_client, coordinator.GloBirdClient)
+        await fallback_client.close()
+
+    asyncio.run(_run_fallback_check())
+
+    # Deduplication check: primary service should not re-call get_read_meters.
+    class SpyClient:
+        def __init__(self) -> None:
+            self.read_meter_calls = 0
+
+        async def get_read_meters(self, **_kwargs: Any) -> dict[str, Any]:
+            self.read_meter_calls += 1
+            return {"data": []}
+
+        async def get_usage(self, **_kwargs: Any) -> dict[str, Any]:
+            return {"data": [], "success": True}
+
+        async def get_cost_detail(self, **_kwargs: Any) -> dict[str, Any]:
+            return {"data": [], "success": True}
+
+    instance = object.__new__(coordinator.GloBirdCoordinator)
+    instance.client = SpyClient()
+    detail = asyncio.run(
+        instance._fetch_service_detail(
+            {
+                "accountServiceId": 10,
+                "siteIdentifier": "NMI-1",
+                "serviceType": "Power",
+            },
+            {
+                "data": [
+                    {
+                        "siteIdentifier": "NMI-1",
+                        "serialNumber": "m1",
+                        "meterReadType": "SMART",
+                        "serialStatus": "Active",
+                    }
+                ]
+            },
+            None,
+            {},
+            primary_account_service_id=10,
+        )
+    )
+    assert instance.client.read_meter_calls == 0
+    assert detail["meter"]["serialNumber"] == "m1"

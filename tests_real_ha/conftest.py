@@ -53,8 +53,8 @@ def portal(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     ):
         method.return_value = {"data": None, "success": True}
     client.export_session_cookies.return_value = []
-    monkeypatch.setattr(config_flow, "GloBirdClient", lambda: client)
-    monkeypatch.setattr(coordinator, "GloBirdClient", lambda: client)
+    monkeypatch.setattr(config_flow, "GloBirdClient", lambda *_a, **_kw: client)
+    monkeypatch.setattr(coordinator, "GloBirdClient", lambda *_a, **_kw: client)
     return client.authenticate
 
 

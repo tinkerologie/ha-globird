@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -9,9 +10,11 @@ from datetime import datetime, timedelta
 from datetime import time as dt_time
 from typing import Any
 
+import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import update_coordinator as ha_update_coordinator
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -43,6 +46,9 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+UpdateFailedUnreachable: type[UpdateFailed] = getattr(
+    ha_update_coordinator, "UpdateFailedUnreachable", UpdateFailed
+)
 
 
 def _is_expected_optional_fetch_failure(key: str, err: Exception) -> bool:
@@ -79,6 +85,22 @@ def _next_ready_poll_interval(
     return next_poll - now
 
 
+def _create_managed_client(hass: HomeAssistant) -> GloBirdClient:
+    """Create a GloBirdClient backed by a Home Assistant managed websession."""
+    try:
+        from homeassistant.helpers.aiohttp_client import async_create_clientsession
+
+        if hasattr(hass, "data") and hasattr(hass, "bus"):
+            session = async_create_clientsession(
+                hass,
+                cookie_jar=aiohttp.CookieJar(unsafe=True),
+            )
+            return GloBirdClient(session=session, close_session=True)
+    except (ImportError, RuntimeError) as err:
+        _LOGGER.debug("Falling back to standalone GloBird HTTP session: %s", err)
+    return GloBirdClient()
+
+
 class GloBirdCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Coordinator for fetching GloBird portal data."""
 
@@ -88,13 +110,14 @@ class GloBirdCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hass,
             _LOGGER,
             name=DOMAIN,
+            config_entry=entry,
             update_interval=ACCOUNT_UPDATE_INTERVAL,
         )
 
         self.entry = entry
         self.email = entry.data[CONF_EMAIL]
         self.password = entry.data[CONF_PASSWORD]
-        self.client = GloBirdClient()
+        self.client = _create_managed_client(hass)
 
         self._cache_store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.cache.{entry.entry_id}"
@@ -296,6 +319,7 @@ class GloBirdCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     data.get("read_meters"),
                     data.get("service_status"),
                     cached_detail if isinstance(cached_detail, dict) else {},
+                    primary_account_service_id=primary_account_service_id,
                 )
 
             data["service_data"] = service_data
@@ -341,6 +365,10 @@ class GloBirdCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     fetch_errors=stale.get("_fetch_errors") or {},
                 )
                 return stale
+            if isinstance(err, (aiohttp.ClientError, TimeoutError, OSError)):
+                raise UpdateFailedUnreachable(
+                    f"Unable to reach GloBird portal: {err}"
+                ) from err
             raise UpdateFailed(f"Unable to fetch GloBird data: {err}") from err
 
     async def _fetch_service_detail(
@@ -349,6 +377,8 @@ class GloBirdCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         meters_payload: dict[str, Any] | None,
         status_payload: dict[str, Any] | None,
         cache: dict[str, Any],
+        *,
+        primary_account_service_id: Any = None,
     ) -> dict[str, Any]:
         """Fetch heavier per-service detail."""
         sid = service_id(service)
@@ -361,53 +391,63 @@ class GloBirdCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         is_gas_service = "gas" in service_type
         identifier = service.get("siteIdentifier")
         account_service_id = service.get("accountServiceId")
-        service_meters = await self._fetch_optional(
-            "read_meters",
-            lambda: self.client.get_read_meters(account_service_id=account_service_id),
-            cache,
-        )
-        if not isinstance(service_meters, dict):
-            service_meters = meters_payload
+        if (
+            primary_account_service_id is not None
+            and account_service_id == primary_account_service_id
+            and isinstance(meters_payload, dict)
+        ):
+            service_meters: dict[str, Any] | None = meters_payload
+        else:
+            service_meters = await self._fetch_optional(
+                "read_meters",
+                lambda: self.client.get_read_meters(
+                    account_service_id=account_service_id
+                ),
+                cache,
+            )
+            if not isinstance(service_meters, dict):
+                service_meters = meters_payload
         meter = select_meter_for_service(service, service_meters)
         serial_number = meter.get("serialNumber") if meter else None
         meter_read_type = str(meter.get("meterReadType") or "" if meter else "")
         is_smart = not is_gas_service and meter_read_type.lower() != "basic"
+        window_days = DEFAULT_GAS_READING_DAYS if is_gas_service else DEFAULT_USAGE_DAYS
 
-        usage = None
-        if identifier and serial_number:
-            usage = await self._fetch_optional(
+        async def _none() -> dict[str, Any] | None:
+            return None
+
+        usage_coro: Awaitable[dict[str, Any] | None] = (
+            self._fetch_optional(
                 "usage",
                 lambda: self.client.get_usage(
                     identifier=str(identifier),
                     serial_number=str(serial_number),
                     account_service_id=account_service_id,
                     is_smart=is_smart,
-                    days=(
-                        DEFAULT_GAS_READING_DAYS
-                        if is_gas_service
-                        else DEFAULT_USAGE_DAYS
-                    ),
+                    days=window_days,
                 ),
                 cache,
             )
-
-        cost = None
-        if identifier and account_service_id:
-            cost = await self._fetch_optional(
+            if identifier and serial_number
+            else _none()
+        )
+        cost_coro: Awaitable[dict[str, Any] | None] = (
+            self._fetch_optional(
                 "cost",
                 lambda: self.client.get_cost_detail(
                     account_service_id=account_service_id,
                     identifier=str(identifier),
                     is_smart=is_smart,
-                    days=DEFAULT_USAGE_DAYS,
+                    days=window_days,
                 ),
                 cache,
             )
-
-        weather = None
+            if identifier and account_service_id
+            else _none()
+        )
         post_code = service.get("postCode")
-        if post_code and account_service_id:
-            weather = await self._fetch_optional(
+        weather_coro: Awaitable[dict[str, Any] | None] = (
+            self._fetch_optional(
                 "weather",
                 lambda: self.client.get_weather_data(
                     account_service_id=account_service_id,
@@ -416,6 +456,10 @@ class GloBirdCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ),
                 cache,
             )
+            if post_code and account_service_id
+            else _none()
+        )
+        usage, cost, weather = await asyncio.gather(usage_coro, cost_coro, weather_coro)
 
         usage_summary = build_usage_summary(usage) if not is_gas_service else {}
         gas_reading_summary = build_gas_reading_summary(usage) if is_gas_service else {}
@@ -431,7 +475,11 @@ class GloBirdCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "gas_reading_summary": gas_reading_summary,
             "cost": cost,
             "cost_summary": cost_summary,
-            "latest_data_status": build_latest_data_status(usage_summary, cost_summary),
+            "latest_data_status": build_latest_data_status(
+                usage_summary,
+                cost_summary,
+                gas_reading_summary=gas_reading_summary if is_gas_service else None,
+            ),
             "weather": weather,
             "weather_summary": build_weather_summary(weather),
         }

@@ -504,6 +504,96 @@ def test_latest_data_status_ready_when_usage_and_cost_align() -> None:
     assert status["latest_ready_day"] == "2026/06/01"
 
 
+def test_latest_data_status_ready_for_gas_reads_without_recent_cost() -> None:
+    """Basic gas services with meter reads should report ready rather than no_data."""
+    gas_reads = {"latest_reading_date": "2026-11-24"}
+
+    status = build_latest_data_status({}, {}, gas_reading_summary=gas_reads)
+
+    assert status["status"] == "ready"
+    assert status["latest_ready_day"] == "2026-11-24"
+    assert status["latest_usage_day"] == "2026-11-24"
+    assert status["latest_cost_day"] is None
+
+    status_with_cost = build_latest_data_status(
+        {},
+        {"latest_day": "2026/09/01", "latest_available_day": "2026/09/01"},
+        gas_reading_summary=gas_reads,
+    )
+    assert status_with_cost["status"] == "ready"
+    assert status_with_cost["latest_ready_day"] == "2026-11-24"
+    assert status_with_cost["latest_usage_day"] == "2026-11-24"
+    assert status_with_cost["latest_cost_day"] == "2026/09/01"
+
+    status_with_newer_cost = build_latest_data_status(
+        {},
+        {"latest_day": "2026/12/01", "latest_available_day": "2026/12/01"},
+        gas_reading_summary=gas_reads,
+    )
+    assert status_with_newer_cost["status"] == "ready"
+    assert status_with_newer_cost["latest_ready_day"] == "2026/12/01"
+
+    waiting_usage = build_latest_data_status(
+        {"latest_day": "2026-06-01"},
+        {"latest_day": "2026/06/02", "latest_available_day": "2026/06/02"},
+    )
+    assert waiting_usage["status"] == "waiting_for_usage"
+    assert waiting_usage["latest_ready_day"] is None
+
+    incomplete_newer_cost = build_latest_data_status(
+        {"latest_day": "2026-06-01"},
+        {
+            "latest_day": "2026/06/01",
+            "latest_available_day": "2026/06/02",
+            "latest_available_day_complete": False,
+        },
+    )
+    assert incomplete_newer_cost["status"] == "waiting_for_cost"
+    assert incomplete_newer_cost["latest_ready_day"] == "2026/06/01"
+
+
+def test_client_query_encoding_and_payload_validation() -> None:
+    """Client encodes query parameters and rejects non-object JSON or bad JWK."""
+    session = FakeSession(
+        [
+            (200, {"data": {}, "success": True}),
+            (200, ["unexpected", "list"]),
+            (200, {"n": 123, "e": None}),
+            (200, {"n": "AA", "e": "AA"}),
+        ]
+    )
+    client = GloBirdClient(session=session, base_url="https://example.test")
+
+    assert "2026.12.0" in client._headers()["User-Agent"]
+
+    asyncio.run(client.get_power_meter_types(nmi="NMI 1&evil=1"))
+    assert (
+        session.requests[0][1]
+        == "https://example.test/api/site/GetPowerMeterTypes?nmi=NMI%201%26evil%3D1"
+    )
+
+    try:
+        asyncio.run(client._raw_request_json("GET", "/list"))
+    except api.GloBirdApiError as err:
+        assert "JSON object" in str(err)
+    else:
+        raise AssertionError("Expected non-dict JSON rejection")
+
+    try:
+        asyncio.run(client._encrypt_password("secret"))
+    except api.GloBirdApiError as err:
+        assert "JWK" in str(err)
+    else:
+        raise AssertionError("Expected malformed JWK rejection")
+
+    try:
+        asyncio.run(client._encrypt_password("secret"))
+    except api.GloBirdApiError as err:
+        assert "JWK" in str(err)
+    else:
+        raise AssertionError("Expected invalid RSA JWK numbers rejection")
+
+
 def test_all_services_ready_for_day_requires_every_service_ready() -> None:
     """Polling can slow only once every discovered service is ready."""
     service_data = {

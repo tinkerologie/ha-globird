@@ -6,12 +6,24 @@ This project uses Home Assistant's calendar versioning scheme (`YYYY.M.P`, for e
 
 ## [Unreleased]
 
+## [2026.12.0] - 2026-12-13
+
+### Added
+
+- Declare Home Assistant 2026.12 Marketplace metadata (`categories: ["energy.meters_monitoring"]` and `connectivity: ["cloud"]`) in `manifest.json` ([#67](https://github.com/tinkerologie/ha-globird/issues/67)).
+- Define `ISSUE_KEYS_TO_REDACT` in `diagnostics.py` to redact sensitive fields from repair issue diagnostics on Home Assistant 2027.1+ ([#67](https://github.com/tinkerologie/ha-globird/issues/67)).
+
 ### Changed
 
+- Local and CI tests now target Home Assistant Core `2026.12.2` and `pytest-homeassistant==2026.12.2` ([#67](https://github.com/tinkerologie/ha-globird/issues/67)).
+- Use Home Assistant's managed `async_create_clientsession` helper (with isolated per-entry cookie jar) in the coordinator and config flow, pass `config_entry` to `DataUpdateCoordinator`, and raise `UpdateFailedUnreachable` for transport/reachability errors on Home Assistant 2026.12+ ([#67](https://github.com/tinkerologie/ha-globird/issues/67)).
+- Deduplicate primary-service `readmeters` fetches and run independent per-service usage, cost, and weather requests concurrently to speed up coordinator refreshes ([#67](https://github.com/tinkerologie/ha-globird/issues/67)).
+- Harden the GloBird API client with percent-encoded query parameters, JSON object and public JWK validation, and updated `GloBird-HA/2026.12.0` user agent ([#67](https://github.com/tinkerologie/ha-globird/issues/67)).
 - The HA Next release and development checks use the official pytest plugin matching the Core version under test ([#41](https://github.com/tinkerologie/ha-globird/issues/41)).
 
 ### Fixed
 
+- Gas services now fetch `CostDetail` across the 365-day basic-meter window (`DEFAULT_GAS_READING_DAYS`) instead of 31 days so monthly gas cost rows are no longer dropped after a month, and `Latest Data Status` / `Latest Data Date` report `ready` when gas meter readings are available instead of `no_data` ([#67](https://github.com/tinkerologie/ha-globird/issues/67)).
 - Codecov uploads on same-repository Dependabot pull requests now authenticate with OIDC ([#47](https://github.com/tinkerologie/ha-globird/issues/47)).
 
 ## [2026.11.0] - 2026-11-11

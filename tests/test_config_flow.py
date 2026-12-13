@@ -226,6 +226,54 @@ def test_user_step_creates_entry_on_valid_auth(monkeypatch: Any) -> None:
     assert result["data"]["email"] == "user@example.test"
 
 
+def test_config_flow_creates_managed_ha_websession(monkeypatch: Any) -> None:
+    """Config flow should inject Home Assistant's managed session when hass is attached."""
+    sessions: list[Any] = []
+
+    class FakeSession:
+        closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    aiohttp_client_mod = types.ModuleType("homeassistant.helpers.aiohttp_client")
+
+    def fake_create_clientsession(_hass: Any, **kwargs: Any) -> FakeSession:
+        session = FakeSession()
+        sessions.append((session, kwargs))
+        return session
+
+    aiohttp_client_mod.async_create_clientsession = fake_create_clientsession
+    monkeypatch.setitem(
+        sys.modules, "homeassistant.helpers.aiohttp_client", aiohttp_client_mod
+    )
+
+    async def _run_session_check() -> None:
+        flow = config_flow.GloBirdConfigFlow()
+        flow.hass = types.SimpleNamespace(data={}, bus=object())
+        client = flow._create_client()
+        assert len(sessions) == 1
+        assert "cookie_jar" in sessions[0][1]
+        await client.close()
+        assert sessions[0][0].closed is True
+
+    asyncio.run(_run_session_check())
+
+    def failing_create_clientsession(_hass: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("no managed session")
+
+    aiohttp_client_mod.async_create_clientsession = failing_create_clientsession
+
+    async def _run_fallback_check() -> None:
+        flow = config_flow.GloBirdConfigFlow()
+        flow.hass = types.SimpleNamespace(data={}, bus=object())
+        fallback_client = flow._create_client()
+        assert isinstance(fallback_client, config_flow.GloBirdClient)
+        await fallback_client.close()
+
+    asyncio.run(_run_fallback_check())
+
+
 def test_user_step_maps_captcha_error(monkeypatch: Any) -> None:
     """Captcha-required auth failures should map to the expected flow error."""
 
