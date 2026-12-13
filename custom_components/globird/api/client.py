@@ -12,6 +12,7 @@ import re
 from datetime import UTC, date, datetime, time, timedelta
 from http.cookies import SimpleCookie
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 from cryptography.hazmat.primitives import hashes
@@ -968,12 +969,15 @@ def build_cost_summary(cost_payload: dict[str, Any] | None) -> dict[str, Any]:
 def build_latest_data_status(
     usage_summary: dict[str, Any] | None,
     cost_summary: dict[str, Any] | None,
+    gas_reading_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build readiness state for the latest complete service data date."""
     usage_summary = usage_summary or {}
     cost_summary = cost_summary or {}
+    gas_reading_summary = gas_reading_summary or {}
 
     latest_usage_day = usage_summary.get("latest_day")
+    latest_gas_day = gas_reading_summary.get("latest_reading_date")
     latest_cost_day = cost_summary.get("latest_day")
     latest_available_cost_day = cost_summary.get("latest_available_day")
     latest_available_cost_day_complete = cost_summary.get(
@@ -981,28 +985,39 @@ def build_latest_data_status(
     )
 
     usage_day = _parse_date(latest_usage_day)
+    gas_day = _parse_date(latest_gas_day)
     cost_day = _parse_date(latest_cost_day)
     available_cost_day = _parse_date(latest_available_cost_day)
 
-    latest_ready_day = latest_cost_day if cost_day else None
-    if usage_day and cost_day and cost_day > usage_day:
-        latest_ready_day = None
-
-    if not usage_day and not cost_day:
-        status = "no_data"
-    elif usage_day and (not cost_day or cost_day < usage_day):
-        status = "waiting_for_cost"
-    elif cost_day and usage_day and cost_day > usage_day:
-        status = "waiting_for_usage"
-    elif (
-        available_cost_day
-        and cost_day
-        and available_cost_day > cost_day
-        and latest_available_cost_day_complete is False
-    ):
-        status = "waiting_for_cost"
-    else:
+    if usage_day is None and gas_day is not None:
+        # Basic gas meters publish periodic meter index reads independently of
+        # sparse monthly CostDetail rows, so gas reads themselves establish
+        # readiness instead of reporting no_data or waiting indefinitely.
+        latest_usage_day = latest_gas_day
+        latest_ready_day = (
+            latest_cost_day if cost_day and cost_day > gas_day else latest_gas_day
+        )
         status = "ready"
+    else:
+        latest_ready_day = latest_cost_day if cost_day else None
+        if usage_day and cost_day and cost_day > usage_day:
+            latest_ready_day = None
+
+        if not usage_day and not cost_day:
+            status = "no_data"
+        elif usage_day and (not cost_day or cost_day < usage_day):
+            status = "waiting_for_cost"
+        elif cost_day and usage_day and cost_day > usage_day:
+            status = "waiting_for_usage"
+        elif (
+            available_cost_day
+            and cost_day
+            and available_cost_day > cost_day
+            and latest_available_cost_day_complete is False
+        ):
+            status = "waiting_for_cost"
+        else:
+            status = "ready"
 
     return LatestDataStatus.model_validate(
         {
@@ -1207,6 +1222,7 @@ class GloBirdClient:
         session: aiohttp.ClientSession | None = None,
         *,
         base_url: str = BASE_URL,
+        close_session: bool | None = None,
     ) -> None:
         """Initialize the client."""
         self._base_url = base_url.rstrip("/")
@@ -1214,10 +1230,10 @@ class GloBirdClient:
             self._session = aiohttp.ClientSession(
                 cookie_jar=aiohttp.CookieJar(unsafe=True)
             )
-            self._owns_session = True
+            self._owns_session = True if close_session is None else close_session
         else:
             self._session = session
-            self._owns_session = False
+            self._owns_session = False if close_session is None else close_session
 
         self._email: str | None = None
         self._password: str | None = None
@@ -1248,8 +1264,15 @@ class GloBirdClient:
             "Accept": "application/json, text/plain, */*",
             "Origin": self._base_url,
             "Referer": f"{self._base_url}/",
-            "User-Agent": "GloBird-HA/2026.10.0",
+            "User-Agent": "GloBird-HA/2026.12.0",
         }
+
+    @staticmethod
+    def _with_query(path: str, param: str, value: int | str | None) -> str:
+        """Attach a single percent-encoded query parameter when present."""
+        if value is None:
+            return path
+        return f"{path}?{param}={quote(str(value), safe='')}"
 
     async def _raw_request_json(
         self,
@@ -1283,11 +1306,10 @@ class GloBirdClient:
         except json.JSONDecodeError as err:
             raise GloBirdApiError("GloBird API returned invalid JSON") from err
 
-        if (
-            isinstance(payload, dict)
-            and payload.get("success") is False
-            and not allow_api_failure
-        ):
+        if not isinstance(payload, dict):
+            raise GloBirdApiError("GloBird API returned unexpected non-JSON object")
+
+        if payload.get("success") is False and not allow_api_failure:
             message = payload.get("message") or "GloBird API request failed"
             raise GloBirdApiError(str(message))
 
@@ -1354,13 +1376,20 @@ class GloBirdClient:
     async def _encrypt_password(self, password: str) -> str:
         """RSA-OAEP (SHA-256) encrypt password using the portal's public JWK."""
         jwk = await self._raw_request_json("GET", "/api/account/publicjwk")
+        modulus = jwk.get("n")
+        exponent = jwk.get("e")
+        if not isinstance(modulus, str) or not isinstance(exponent, str):
+            raise GloBirdApiError("GloBird API returned invalid public JWK")
 
         def _pad(b64: str) -> str:
             return b64 + "=" * (-len(b64) % 4)
 
-        n_int = int.from_bytes(base64.urlsafe_b64decode(_pad(jwk["n"])), "big")
-        e_int = int.from_bytes(base64.urlsafe_b64decode(_pad(jwk["e"])), "big")
-        public_key = RSAPublicNumbers(e_int, n_int).public_key()
+        try:
+            n_int = int.from_bytes(base64.urlsafe_b64decode(_pad(modulus)), "big")
+            e_int = int.from_bytes(base64.urlsafe_b64decode(_pad(exponent)), "big")
+            public_key = RSAPublicNumbers(e_int, n_int).public_key()
+        except (ValueError, TypeError) as err:
+            raise GloBirdApiError("GloBird API returned invalid public JWK") from err
 
         encrypted = public_key.encrypt(
             password.encode("utf-8"),
@@ -1432,27 +1461,21 @@ class GloBirdClient:
         self, *, account_id: int | str | None = None
     ) -> dict[str, Any]:
         """Fetch dashboard account data."""
-        path = "/api/account/dashboard"
-        if account_id is not None:
-            path = f"{path}?accountId={account_id}"
+        path = self._with_query("/api/account/dashboard", "accountId", account_id)
         return await self._request_json("GET", path)
 
     async def get_balance(
         self, *, account_id: int | str | None = None
     ) -> dict[str, Any]:
         """Fetch account balance data."""
-        path = "/api/transaction/balance"
-        if account_id is not None:
-            path = f"{path}?accountId={account_id}"
+        path = self._with_query("/api/transaction/balance", "accountId", account_id)
         return await self._request_json("GET", path)
 
     async def get_signup_info(
         self, *, account_id: int | str | None = None
     ) -> dict[str, Any]:
         """Fetch signup/service information."""
-        path = "/api/account/getSignupInfo"
-        if account_id is not None:
-            path = f"{path}?accountId={account_id}"
+        path = self._with_query("/api/account/getSignupInfo", "accountId", account_id)
         return await self._request_json("GET", path)
 
     async def get_account_service_status(self) -> dict[str, Any]:
@@ -1461,18 +1484,16 @@ class GloBirdClient:
 
     async def get_power_meter_types(self, *, nmi: str | None = None) -> dict[str, Any]:
         """Fetch power meter type lookup data."""
-        path = "/api/site/GetPowerMeterTypes"
-        if nmi is not None:
-            path = f"{path}?nmi={nmi}"
+        path = self._with_query("/api/site/GetPowerMeterTypes", "nmi", nmi)
         return await self._request_json("GET", path)
 
     async def get_read_meters(
         self, *, account_service_id: int | str | None = None
     ) -> dict[str, Any]:
         """Fetch meter read metadata."""
-        path = "/api/site/readmeters"
-        if account_service_id is not None:
-            path = f"{path}?accountServiceId={account_service_id}"
+        path = self._with_query(
+            "/api/site/readmeters", "accountServiceId", account_service_id
+        )
         return await self._request_json("GET", path)
 
     async def get_usage(
@@ -1486,13 +1507,12 @@ class GloBirdClient:
     ) -> dict[str, Any]:
         """Fetch usage data for smart or basic meters."""
         from_slash, to_slash, *_ = date_range_for_usage(days)
-        path = (
+        base_path = (
             "/api/site/accountservicetimezonesmartmeterread"
             if is_smart
             else "/api/site/basicmeterread"
         )
-        if account_service_id is not None:
-            path = f"{path}?accountServiceId={account_service_id}"
+        path = self._with_query(base_path, "accountServiceId", account_service_id)
         return await self._request_json(
             "POST",
             path,
@@ -1552,9 +1572,9 @@ class GloBirdClient:
         self, *, account_id: int | str | None = None
     ) -> dict[str, Any]:
         """Fetch weather impacted day count."""
-        path = "/api/weather/calculateweatherimpacteddays"
-        if account_id is not None:
-            path = f"{path}?accountId={account_id}"
+        path = self._with_query(
+            "/api/weather/calculateweatherimpacteddays", "accountId", account_id
+        )
         return await self._request_json("GET", path)
 
     def export_session_cookies(self) -> list[dict[str, str]]:

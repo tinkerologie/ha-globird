@@ -6,6 +6,7 @@ import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+import aiohttp
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.helpers import selector
@@ -65,12 +66,32 @@ class GloBirdConfigFlow(  # pyright: ignore[reportGeneralTypeIssues, reportCallI
         """Create the options flow."""
         return GloBirdOptionsFlow()
 
+    def _create_client(self) -> GloBirdClient:
+        """Create a GloBirdClient backed by a Home Assistant managed websession."""
+        hass = getattr(self, "hass", None)
+        if hass is not None and hasattr(hass, "data") and hasattr(hass, "bus"):
+            try:
+                from homeassistant.helpers.aiohttp_client import (
+                    async_create_clientsession,
+                )
+
+                session = async_create_clientsession(
+                    hass,
+                    cookie_jar=aiohttp.CookieJar(unsafe=True),
+                )
+                return GloBirdClient(session=session, close_session=True)
+            except (ImportError, RuntimeError) as err:
+                _LOGGER.debug(
+                    "Falling back to standalone GloBird HTTP session: %s", err
+                )
+        return GloBirdClient()
+
     async def _async_validate_credentials(
         self, email: str, password: str
     ) -> dict[str, str]:
         """Validate portal credentials and return any flow error mapping."""
         errors: dict[str, str] = {}
-        client = GloBirdClient()
+        client = self._create_client()
         try:
             await client.authenticate(email, password)
         except GloBirdCaptchaRequired:

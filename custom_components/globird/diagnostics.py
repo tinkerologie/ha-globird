@@ -10,7 +10,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .client import classify_usage_row, redact_sensitive, service_id
-from .const import CONF_PASSWORD, DOMAIN
+from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
+
+ISSUE_KEYS_TO_REDACT = {
+    CONF_EMAIL,
+    CONF_PASSWORD,
+    "account_number",
+    "site_identifier",
+}
 
 _REDACTED = "**REDACTED**"
 _PORTAL_LABEL = re.compile(r"[A-Za-z0-9 _./:()&+\-]{1,64}")

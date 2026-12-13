@@ -99,6 +99,7 @@ def _latest_data_status(detail: dict[str, Any]) -> dict[str, Any]:
     return build_latest_data_status(
         detail.get("usage_summary") or {},
         detail.get("cost_summary") or {},
+        gas_reading_summary=detail.get("gas_reading_summary") or None,
     )
 
 

@@ -75,6 +75,8 @@ class FakeEntry:
 
 def test_async_get_config_entry_diagnostics_redacts_sensitive_values() -> None:
     """Diagnostics should redact credentials and sensitive payload keys."""
+    assert "email" in diagnostics.ISSUE_KEYS_TO_REDACT
+    assert "password" in diagnostics.ISSUE_KEYS_TO_REDACT
     payload = asyncio.run(
         diagnostics.async_get_config_entry_diagnostics(FakeHass(), FakeEntry())
     )
