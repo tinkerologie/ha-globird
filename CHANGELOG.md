@@ -6,6 +6,10 @@ This project uses Home Assistant's calendar versioning scheme (`YYYY.M.P`, for e
 
 ## [Unreleased]
 
+### Security
+
+- Update frontend dev dependencies (`vite` to `8.4.5` and `ws` via `npm audit fix`) in `frontend/package-lock.json` to resolve Dependabot alert #2 (Vite dev server RCE) and GHSA-37g9-w4hg-h9qr.
+
 ### Changed
 
 - Raise minimum supported Home Assistant version in `hacs.json` to `2026.12.0` and target Python `>=3.14.2` (`py314`) in `pyproject.toml` ([#70](https://github.com/tinkerologie/ha-globird/issues/70)).
