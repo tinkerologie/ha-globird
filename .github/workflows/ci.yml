@@ -82,7 +82,9 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Measure the actual base coverage
-        run: bash script/test --cov-report=xml
+        run: |
+          printf 'habluetooth<10\n' > "$RUNNER_TEMP/ha-constraints.txt"
+          UV_CONSTRAINT="$RUNNER_TEMP/ha-constraints.txt" bash script/test --cov-report=xml
       - name: Upload the base commit coverage
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
