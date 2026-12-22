@@ -6,6 +6,14 @@ This project uses Home Assistant's calendar versioning scheme (`YYYY.M.P`, for e
 
 ## [Unreleased]
 
+### Changed
+
+- Raise minimum supported Home Assistant version in `hacs.json` to `2026.12.0` and target Python `>=3.14.2` (`py314`) in `pyproject.toml` ([#70](https://github.com/tinkerologie/ha-globird/issues/70)).
+- Remove deprecated `has_mean=False` argument from `StatisticMetaData` calls (relying on `mean_type=StatisticMeanType.NONE`) for Home Assistant 2027.1+ readiness ([#70](https://github.com/tinkerologie/ha-globird/issues/70)).
+- Import `probatio` directly in `config_flow.py`, dropping the legacy `voluptuous` runtime fallback ([#70](https://github.com/tinkerologie/ha-globird/issues/70)).
+- Store per-entry coordinator state exclusively on `entry.runtime_data`, removing the legacy `hass.data[DOMAIN]` dual-write while keeping `HassKey` for shared frontend state ([#70](https://github.com/tinkerologie/ha-globird/issues/70)).
+- Clean up the `StaticPathConfig` import in `frontend.py` and verify zero Home Assistant `2028.2`-deprecated platform constants across integration and test modules ([#69](https://github.com/tinkerologie/ha-globird/issues/69), [#70](https://github.com/tinkerologie/ha-globird/issues/70)).
+
 ## [2026.12.0] - 2026-12-13
 
 ### Added

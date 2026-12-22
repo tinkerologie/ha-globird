@@ -10,7 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .client import classify_usage_row, redact_sensitive, service_id
-from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
+from .const import CONF_EMAIL, CONF_PASSWORD
 
 ISSUE_KEYS_TO_REDACT = {
     CONF_EMAIL,
@@ -128,7 +128,7 @@ def _number(value: Any) -> float:
         return 0.0
     try:
         number = float(value)
-    except (TypeError, ValueError, OverflowError):
+    except TypeError, ValueError, OverflowError:
         return 0.0
     return number if isfinite(number) else 0.0
 
@@ -409,9 +409,7 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
     """Return redacted diagnostics for a config entry."""
-    coordinator = getattr(entry, "runtime_data", None) or hass.data.get(DOMAIN, {}).get(
-        entry.entry_id
-    )
+    coordinator = getattr(entry, "runtime_data", None)
     data = coordinator.data if coordinator else None
 
     config = dict(entry.data)

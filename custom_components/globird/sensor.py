@@ -87,7 +87,7 @@ def _supports_issue_config_entry(create_issue: Callable[..., None]) -> bool:
     """Return whether the issue registry can link issues to config entries."""
     try:
         return "config_entry_id" in signature(create_issue).parameters
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
 
 
@@ -208,7 +208,7 @@ def _timestamp_value(value: Any) -> datetime | None:
         return None
     try:
         return datetime.fromtimestamp(float(value), UTC)
-    except (TypeError, ValueError, OSError):
+    except TypeError, ValueError, OSError:
         return None
 
 
@@ -702,10 +702,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up GloBird sensors from a config entry."""
-    coordinator: GloBirdCoordinator = (
-        getattr(config_entry, "runtime_data", None)
-        or hass.data[DOMAIN][config_entry.entry_id]
-    )
+    coordinator: GloBirdCoordinator = config_entry.runtime_data
     data = coordinator.data or {}
 
     entities: list[SensorEntity] = [
@@ -1146,7 +1143,6 @@ class GloBirdServiceBaseSensor(GloBirdBaseSensor):
             )
 
         metadata = StatisticMetaData(
-            has_mean=False,
             mean_type=StatisticMeanType.NONE,
             has_sum=True,
             name=name or self._attr_name,
@@ -1557,7 +1553,6 @@ class GloBirdLatestGasReadingSensor(GloBirdServiceBaseSensor):
             )
         statistics = rebased_rows + statistics
         metadata = StatisticMetaData(
-            has_mean=False,
             mean_type=StatisticMeanType.NONE,
             has_sum=True,
             name=self._attr_name,

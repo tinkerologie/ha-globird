@@ -117,9 +117,7 @@ async def async_register_frontend(hass: HomeAssistant, *, _force: bool = False) 
         if storage_mode and not _force and data.get("frontend_registration_key") == key:
             return
         try:
-            from homeassistant.components.http import (
-                StaticPathConfig,  # pyright: ignore[reportPrivateImportUsage]
-            )
+            from homeassistant.components.http import StaticPathConfig
 
             url = await hass.async_add_executor_job(_versioned_url)
             if not data.get("frontend_static_registered"):

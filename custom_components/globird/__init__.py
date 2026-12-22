@@ -24,20 +24,16 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass: HomeAssistant, _config: ConfigType) -> bool:
     """Load the shared frontend independently of config entries."""
-    hass.data.setdefault(DOMAIN, {})
     await async_register_frontend(hass)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: GloBirdConfigEntry) -> bool:
     """Set up GloBird from a config entry."""
-    hass.data.setdefault(DOMAIN, {})
-
     coordinator = GloBirdCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = coordinator
-    hass.data[DOMAIN][entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     return True
@@ -47,10 +43,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: GloBirdConfigEntry) -> 
     """Unload a config entry."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        domain_data = hass.data.get(DOMAIN, {})
-        coordinator: GloBirdCoordinator | None = domain_data.pop(
-            entry.entry_id, None
-        ) or getattr(entry, "runtime_data", None)
+        coordinator: GloBirdCoordinator | None = getattr(entry, "runtime_data", None)
         if coordinator is not None:
             await coordinator.async_shutdown()
     return unload_ok
