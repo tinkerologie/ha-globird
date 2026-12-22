@@ -191,12 +191,14 @@ def test_multiple_entries_preserve_module_on_unload(
         await integration.async_setup(frontend_hass, {})
         await integration.async_setup_entry(frontend_hass, first)
         await integration.async_setup_entry(frontend_hass, second)
-        assert frontend_hass.data["globird"][first.entry_id] is first.runtime_data
-        assert frontend_hass.data["globird"][second.entry_id] is second.runtime_data
+        assert first.runtime_data is not None
+        assert second.runtime_data is not None
+        assert "globird" not in frontend_hass.data
         await integration.async_unload_entry(frontend_hass, first)
         assert frontend_hass.data[frontend.FRONTEND_DATA]["frontend_registered"]
-        assert second.entry_id in frontend_hass.data["globird"]
-        assert first.entry_id not in frontend_hass.data["globird"]
+        assert first.runtime_data.shutdown is True
+        assert second.runtime_data.shutdown is False
+        assert "globird" not in frontend_hass.data
 
     asyncio.run(run())
     assert len(frontend_hass.urls) == 1

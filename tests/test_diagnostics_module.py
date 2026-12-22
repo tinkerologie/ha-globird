@@ -53,16 +53,17 @@ class FakeCoordinator:
 
 class FakeHass:
     def __init__(self) -> None:
-        self.data = {
-            diagnostics.DOMAIN: {
-                "entry-1": FakeCoordinator(),
-            }
-        }
+        self.data: dict[str, Any] = {}
 
 
 class FakeEntry:
-    def __init__(self, data: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        data: dict[str, Any] | None = None,
+        runtime_data: Any = None,
+    ) -> None:
         self.entry_id = "entry-1"
+        self.runtime_data = runtime_data
         self.data = (
             data
             if data is not None
@@ -78,7 +79,9 @@ def test_async_get_config_entry_diagnostics_redacts_sensitive_values() -> None:
     assert "email" in diagnostics.ISSUE_KEYS_TO_REDACT
     assert "password" in diagnostics.ISSUE_KEYS_TO_REDACT
     payload = asyncio.run(
-        diagnostics.async_get_config_entry_diagnostics(FakeHass(), FakeEntry())
+        diagnostics.async_get_config_entry_diagnostics(
+            FakeHass(), FakeEntry(runtime_data=FakeCoordinator())
+        )
     )
 
     assert payload["entry"]["password"] == "**REDACTED**"
@@ -92,7 +95,10 @@ def test_async_get_config_entry_diagnostics_without_password_key() -> None:
     """Diagnostics should succeed when password key is absent from entry data."""
     payload = asyncio.run(
         diagnostics.async_get_config_entry_diagnostics(
-            FakeHass(), FakeEntry(data={"email": "user@example.test"})
+            FakeHass(),
+            FakeEntry(
+                data={"email": "user@example.test"}, runtime_data=FakeCoordinator()
+            ),
         )
     )
     assert payload["entry"]["email"] == "**REDACTED**"

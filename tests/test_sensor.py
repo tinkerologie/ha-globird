@@ -676,6 +676,8 @@ def test_gas_upload_first_import_starts_sum_at_zero(monkeypatch: Any) -> None:
 
     assert len(uploaded) == 1
     metadata, rows = uploaded[0]
+    assert "has_mean" not in metadata
+    assert metadata["mean_type"] == sensor.StatisticMeanType.NONE
     assert metadata["has_sum"] is True
     assert (
         metadata["statistic_id"]
@@ -1256,21 +1258,15 @@ def test_async_setup_entry_adds_global_account_and_service_entities() -> None:
             },
         }
 
-    hass = {
-        sensor.DOMAIN: {
-            "entry-1": FakeCoordinator(),
-        }
-    }
-
     captured: list[Any] = []
 
     def add_entities(entities: list[Any]) -> None:
         captured.extend(entities)
 
-    entry = FakeEntry()
+    entry = FakeEntry(runtime_data=FakeCoordinator())
     asyncio.run(
         sensor.async_setup_entry(
-            types.SimpleNamespace(data=hass),
+            types.SimpleNamespace(data={}),
             entry,
             add_entities,
         )
@@ -1588,7 +1584,7 @@ def test_energy_dashboard_sensors_and_external_statistics(monkeypatch: Any) -> N
     added_entities: list[Any] = []
     asyncio.run(
         sensor.async_setup_entry(
-            types.SimpleNamespace(data={sensor.DOMAIN: {"entry-1": FakeCoordinator()}}),
+            types.SimpleNamespace(data={}),
             entry,
             added_entities.extend,
         )
@@ -1760,6 +1756,8 @@ def test_daily_upload_first_import_starts_at_first_day(monkeypatch: Any) -> None
     asyncio.run(_usage_total_entity(_DAILY)._async_upload_statistics())
 
     metadata, rows = uploaded[0]
+    assert "has_mean" not in metadata
+    assert metadata["mean_type"] == sensor.StatisticMeanType.NONE
     assert metadata["statistic_id"] == "globird:entry_1_service_1_usage_total"
     assert [row["sum"] for row in rows] == [2.0, 5.0]
     assert queries[0][3] == {metadata["statistic_id"]}

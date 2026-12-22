@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import aiohttp
+import probatio as vol
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.helpers import selector
@@ -19,12 +20,6 @@ from .const import (
     DEFAULT_DAILY_POLL_START_TIME,
     DOMAIN,
 )
-
-if TYPE_CHECKING:
-    import probatio as vol
-else:
-    # Core aliases this import to Probatio from 2026.9 onward.
-    import voluptuous as vol
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -19,7 +19,7 @@ globird_package.__path__ = [str(INTEGRATION_PATH)]  # type: ignore[attr-defined]
 sys.modules["custom_components"] = custom_components
 sys.modules["custom_components.globird"] = globird_package
 
-voluptuous = types.ModuleType("voluptuous")
+probatio = types.ModuleType("probatio")
 homeassistant = types.ModuleType("homeassistant")
 config_entries = types.ModuleType("homeassistant.config_entries")
 data_entry_flow = types.ModuleType("homeassistant.data_entry_flow")
@@ -130,8 +130,8 @@ config_entries.ConfigFlowResult = dict[str, Any]
 config_entries.OptionsFlow = OptionsFlow
 config_entries.OptionsFlowWithReload = OptionsFlowWithReload
 data_entry_flow.FlowResult = dict[str, Any]
-voluptuous.Required = Required
-voluptuous.Schema = Schema
+probatio.Required = Required
+probatio.Schema = Schema
 selector.TextSelector = TextSelector
 selector.TextSelectorConfig = lambda **kwargs: kwargs
 selector.TextSelectorType = types.SimpleNamespace(PASSWORD="password")
@@ -145,7 +145,7 @@ homeassistant.helpers = helpers
 homeassistant.util = util
 
 sys.modules["homeassistant"] = homeassistant
-sys.modules["voluptuous"] = voluptuous
+sys.modules["probatio"] = probatio
 sys.modules["homeassistant.config_entries"] = config_entries
 sys.modules["homeassistant.data_entry_flow"] = data_entry_flow
 sys.modules["homeassistant.helpers"] = helpers

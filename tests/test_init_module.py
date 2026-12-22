@@ -109,8 +109,8 @@ def test_async_setup_and_unload_entry(monkeypatch: Any) -> None:
     result = asyncio.run(integration_init.async_setup_entry(hass, entry))
 
     assert result is True
-    coordinator = hass.data[integration_init.DOMAIN][entry.entry_id]
-    assert entry.runtime_data is coordinator
+    assert integration_init.DOMAIN not in hass.data
+    coordinator = entry.runtime_data
     assert isinstance(coordinator, FakeCoordinator)
     assert coordinator.refreshed is True
     assert hass.config_entries.forwarded is not None
