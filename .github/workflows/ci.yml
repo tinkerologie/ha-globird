@@ -57,7 +57,7 @@ jobs:
         run: bash script/test tests_real_ha -q --no-cov
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: ./coverage.xml
           disable_search: true
@@ -86,7 +86,7 @@ jobs:
           printf 'habluetooth<10\n' > "$RUNNER_TEMP/ha-constraints.txt"
           UV_CONSTRAINT="$RUNNER_TEMP/ha-constraints.txt" bash script/test --cov-report=xml
       - name: Upload the base commit coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: ./coverage.xml
           disable_search: true
